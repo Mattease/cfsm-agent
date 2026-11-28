@@ -172,6 +172,10 @@ func readConfig(path string) (Config, error) {
 	cfg.Timezone = normalizeTimezone(values["TIMEZONE"])
 	cfg.ConnectionMode, _ = normalizeConnectionMode(values["CONNECTION_MODE"])
 	cfg.PingMode, _ = normalizePingMode(values["PING_MODE"])
+	cfg.PingBindInterface = strings.TrimSpace(values["PING_BIND_INTERFACE"])
+	if v := strings.TrimSpace(os.Getenv("PING_BIND_INTERFACE")); v != "" {
+		cfg.PingBindInterface = v
+	}
 	cfg.UA = normalizeUserAgentValue(values["UA"])
 	cfg.AutoUpdate = values["AUTO_UPDATE"] == "1"
 	cfg.UpdateProxy = strings.TrimSpace(values["UPDATE_PROXY"])
@@ -212,6 +216,7 @@ func writeConfig(path string, cfg Config) error {
 	writeKV("TIMEZONE", cfg.Timezone)
 	writeKV("CONNECTION_MODE", cfg.ConnectionMode)
 	writeKV("PING_MODE", cfg.PingMode)
+	writeKV("PING_BIND_INTERFACE", cfg.PingBindInterface)
 	writeKV("UA", cfg.UA)
 	if cfg.AutoUpdate {
 		writeKV("AUTO_UPDATE", "1")

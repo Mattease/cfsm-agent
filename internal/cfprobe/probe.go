@@ -11,6 +11,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	ping "github.com/prometheus-community/pro-bing"
@@ -105,6 +106,41 @@ func resolveFirstIP(ctx context.Context, host string) (string, error) {
 	return "", errors.New("no address")
 }
 
+// probeBindInterface holds the optional outbound interface that probe
+// sockets are bound to (SO_BINDTODEVICE on Linux). Behind a TUN-based
+// proxy, a probe's TCP handshake is terminated locally by the TUN stack
+// and always measures ~1ms; binding the dialer to the physical interface
+// makes probe traffic bypass the TUN device and measure the real path.
+// Empty (the default) disables binding.
+var probeBindInterface atomic.Value // string
+
+func setProbeBindInterface(name string) {
+	name = strings.TrimSpace(name)
+	if name != "" {
+		if _, err := net.InterfaceByName(name); err != nil {
+			name = ""
+		}
+	}
+	probeBindInterface.Store(name)
+}
+
+func currentProbeBindInterface() string {
+	if v := probeBindInterface.Load(); v != nil {
+		if s, ok := v.(string); ok {
+			return s
+		}
+	}
+	return ""
+}
+
+func probeDialer(timeout time.Duration) *net.Dialer {
+	d := &net.Dialer{Timeout: timeout}
+	if iface := currentProbeBindInterface(); iface != "" {
+		d.Control = bindToInterfaceControl(iface)
+	}
+	return d
+}
+
 func tcpPing(target string, defaultPort int, timeout time.Duration) (int, error) {
 	host, port, err := splitProbeTarget(target, defaultPort)
 	if err != nil {
@@ -118,7 +154,7 @@ func tcpPing(target string, defaultPort int, timeout time.Duration) (int, error)
 	}
 	addr := net.JoinHostPort(ip, strconv.Itoa(port))
 	start := time.Now()
-	conn, err := net.DialTimeout("tcp", addr, timeout)
+	conn, err := probeDialer(timeout).DialContext(ctx, "tcp", addr)
 	if err != nil {
 		return -1, err
 	}
@@ -172,7 +208,7 @@ func httpPing(target string, timeout time.Duration) (int, error) {
 				}
 				ip = resolved
 			}
-			return net.DialTimeout(network, net.JoinHostPort(ip, port), timeout)
+			return probeDialer(timeout).DialContext(ctx, network, net.JoinHostPort(ip, port))
 		},
 	}
 	defer transport.CloseIdleConnections()

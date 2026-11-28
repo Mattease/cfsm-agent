@@ -46,6 +46,10 @@ type Config struct {
 	Timezone       string
 	ConnectionMode string
 	PingMode       string
+	// PingBindInterface 是探针拨号绑定的物理网卡名（Linux SO_BINDTODEVICE）。
+	// 本机跑 TUN 类代理时，探针连接会被 TUN 在本机终结、测得假 1ms；绑到物理
+	// 网卡可绕开 TUN 走真实线路。空表示不绑定（默认，其他平台忽略此设置）。
+	PingBindInterface string
 	// UA 是上报请求的自定义 User-Agent，由服务端通过独立通道下发（不参与 ConfigMD5 比对），
 	// 本地安装参数 -ua 只作为初值。
 	UA          string

@@ -425,6 +425,7 @@ func (a *Agent) setConfig(cfg Config) {
 	a.cfgMu.Lock()
 	a.cfg = cfg
 	a.cfgMu.Unlock()
+	setProbeBindInterface(cfg.PingBindInterface)
 }
 
 // reportPauseRemaining 返回距离恢复上报的剩余时间，<=0 表示未暂停。
