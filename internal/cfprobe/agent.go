@@ -241,14 +241,15 @@ func Run(configFile string, debug bool, version string) error {
 		wake:         make(chan struct{}, 1),
 		remoteConfig: make(chan remoteConfigRequest, 4),
 	}
+	setProbeBindInterface(cfg.PingBindInterface)
 	a.resetNetworkBaseline(cfg.Interface)
 	a.reporter = newReportTransport(a)
 	a.basic = collectBasicStats()
 	a.basicAt = time.Now()
 
 	a.log.info("CF-Server-Monitor Go Probe started version=%s platform=%s config=%s", version, platformName(), paths.ConfigFile)
-	a.log.debugf("config id=%s url=%s report_interval=%ds collect_interval=%ds reset_day=%d reset_time=%s timezone=%s connection_mode=%s ping_mode=%s interface=%s auto_update=%v",
-		cfg.ServerID, cfg.WorkerURL, cfg.ReportInterval, cfg.CollectInterval, cfg.ResetDay, cfg.ResetTime, firstNonEmpty(cfg.Timezone, "local"), cfg.ConnectionMode, cfg.PingMode, firstNonEmpty(cfg.Interface, "auto"), cfg.AutoUpdate)
+	a.log.debugf("config id=%s url=%s report_interval=%ds collect_interval=%ds reset_day=%d reset_time=%s timezone=%s connection_mode=%s ping_mode=%s interface=%s ping_bind_interface=%s auto_update=%v",
+		cfg.ServerID, cfg.WorkerURL, cfg.ReportInterval, cfg.CollectInterval, cfg.ResetDay, cfg.ResetTime, firstNonEmpty(cfg.Timezone, "local"), cfg.ConnectionMode, cfg.PingMode, firstNonEmpty(cfg.Interface, "auto"), cfg.PingBindInterface, cfg.AutoUpdate)
 
 	go a.networkWorker(ctx)
 	if a.usesWSS() {
