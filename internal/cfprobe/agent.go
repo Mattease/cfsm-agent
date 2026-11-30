@@ -207,8 +207,8 @@ func (h rollingProbeHistory) snapshot(now time.Time) ProbeResult {
 	return ProbeResult{RTTMs: medianInt(values), Loss: loss, OK: true}
 }
 
-func Run(configFile string, debug bool, version string) error {
-	paths := defaultPaths()
+func Run(instance, configFile string, debug bool, version string) error {
+	paths := pathsForInstance(instance)
 	if configFile != "" {
 		paths.ConfigFile = configFile
 		paths.ConfigDir = filepath.Dir(configFile)
@@ -367,10 +367,6 @@ func (a *Agent) currentWSSReportIntervalForConfig(cfg Config) time.Duration {
 		return time.Duration(defaultReportIntervalSec) * time.Second
 	}
 	return reportInterval
-}
-
-func (a *Agent) persistentUsesWSS() bool {
-	return persistentUsesWSSConfig(a.configSnapshot())
 }
 
 func persistentUsesWSSConfig(cfg Config) bool {
@@ -1053,11 +1049,6 @@ func (a *Agent) metricsForReport(m Metrics, reportAt time.Time) map[string]any {
 		metrics["boot_time"] = strconv.FormatInt(a.clock.correctLocalTimestamp(bootTime, reportAt), 10)
 	}
 	return metrics
-}
-
-func (a *Agent) handleReportResponse(statusCode int, respBody []byte, headers http.Header) {
-	now := time.Now()
-	a.handleTimedReportResponse(statusCode, respBody, headers, now, now)
 }
 
 func (a *Agent) handleTimedReportResponse(statusCode int, respBody []byte, headers http.Header, started, received time.Time) {
