@@ -83,7 +83,7 @@ func Install(opts InstallOptions, version string) error {
 		return fmt.Errorf("写入实例标记失败: %w", err)
 	}
 	if opts.RXCorrectionGB != "" || opts.TXCorrectionGB != "" {
-		if err := applyTrafficCorrection(paths.TrafficFile, correctionNet, opts.Interface, opts.RXCorrectionGB, opts.TXCorrectionGB); err != nil {
+		if err := applyTrafficCorrection(paths.TrafficFile, correctionNet, opts.Interface, opts.ResetDay, opts.ResetTime, resolveResetLocation(opts.Timezone), opts.RXCorrectionGB, opts.TXCorrectionGB); err != nil {
 			return err
 		}
 	}
@@ -164,6 +164,8 @@ func mergeExplicitInstallConfig(dst *Config, src Config, explicit map[string]boo
 			dst.PingSource = src.PingSource
 		case "ua":
 			dst.UA = src.UA
+		case "account_scope":
+			dst.AccountScope = src.AccountScope
 		case "auto_update":
 			dst.AutoUpdate = src.AutoUpdate
 		case "install_ghproxy":
@@ -353,6 +355,9 @@ func printInstallSummary(paths Paths, opts InstallOptions) {
 	fmt.Printf("  Secret      : ********\n")
 	fmt.Printf("  Worker URL  : %s\n", opts.WorkerURL)
 	fmt.Printf("  Debug       : %v\n", opts.Debug)
+	if opts.AccountScope != "" && opts.AccountScope != accountScopeOff {
+		fmt.Printf("  AccountScope: %s\n", opts.AccountScope)
+	}
 	printProbeNodes(opts)
 	printManagementCommands(paths)
 	fmt.Println("===========================================")

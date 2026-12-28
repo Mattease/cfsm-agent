@@ -50,11 +50,13 @@ type Agent struct {
 	monthlyTX  uint64
 	clock      calibratedClock
 
-	samples                  []metricSample
-	lastSample               time.Time
-	lastReport               time.Time
-	lastPost                 time.Time
-	lastPostAttempt          time.Time
+	samples         []metricSample
+	lastSample      time.Time
+	lastReport      time.Time
+	lastPost        time.Time
+	lastPostAttempt time.Time
+	// lastCPU 是上一次上报的 CPU 值：账户口径下窗口未就绪时沿用，避免写 0.00。
+	lastCPU                  string
 	lastConfigStateReportAt  time.Time
 	lastConfigStateReportMD5 string
 	// 上一次被拒的配置原因：同一份坏配置服务端会持续重发，只提示一次。
@@ -244,8 +246,10 @@ func Run(instance, configFile string, debug bool, version string) error {
 	setProbeBindInterface(cfg.PingBindInterface)
 	a.resetNetworkBaseline(cfg.Interface)
 	a.reporter = newReportTransport(a)
-	a.basic = collectBasicStats()
+	a.basic = applyAccountScopeBasic(collectBasicStats(), cfg.AccountScope)
 	a.basicAt = time.Now()
+	// 先落一个 CPU 采样点，让首次上报不必等满一个窗口才有多于一个样本。
+	sampleAccountCPU(a.basicAt, cfg.AccountScope)
 
 	a.log.info("CF-Server-Monitor Go Probe started version=%s platform=%s config=%s", version, platformName(), paths.ConfigFile)
 	a.log.debugf("config id=%s url=%s report_interval=%ds collect_interval=%ds reset_day=%d reset_time=%s timezone=%s connection_mode=%s ping_mode=%s interface=%s ping_bind_interface=%s auto_update=%v",
@@ -636,6 +640,9 @@ func autoDiscoveryFailureHint(code string) string {
 
 func (a *Agent) tick() {
 	now := time.Now()
+	// 账户口径的 CPU 百分比按固定窗口计算，样本在这里落，而不是在上报时现算：
+	// tick 间隔会随上报间隔和重连变化（重连后可能只隔几秒）。
+	sampleAccountCPU(now, a.configSnapshot().AccountScope)
 	if a.discoveryAbandoned() {
 		// 未绑定 id 且自动建号已中止：上报必然是 404，停止采样与上报。
 		a.samples = nil
@@ -673,18 +680,33 @@ func (a *Agent) tick() {
 	reportDue := shouldWSSReport || shouldPostReport
 	fullDue := reportDue && (a.fullAt.IsZero() || now.Sub(a.fullAt) >= reportInterval)
 	if fullDue {
-		a.basic = collectBasicStats()
+		a.basic = applyAccountScopeBasic(collectBasicStats(), cfg.AccountScope)
 		a.basicAt = now
 	} else {
-		a.refreshRealtimeBasicStats()
+		a.refreshRealtimeBasicStats(cfg.AccountScope)
 	}
 	netNow, netErr := readNetBytes(cfg.Interface)
 	netNow, rxSpeed, txSpeed := a.networkRates(now, netNow, netErr)
 
-	cpu := "0.00"
-	if usage, ok := readCPUPercent(); ok {
+	cpu := a.lastCPU
+	// 账户视角一旦生效就只用 cgroup 口径：混用两种分母会让曲线在整机百分比
+	// （可能只有个位数）与配额百分比（可能接近 100%）之间跳。
+	if usage, active, ok := readAccountCPUPercent(cfg.AccountScope, a.currentWSSReportIntervalForConfig(cfg), a.tickInterval()); active {
+		if ok {
+			cpu = cpuPercentString(usage)
+		} else if cpu == "" {
+			// 启动初期账户窗口还没攒够，首帧先用整机百分比，避免把 0.00 当成真实负载。
+			if machine, ok := readCPUPercent(); ok {
+				cpu = cpuPercentString(machine)
+			}
+		}
+	} else if usage, ok := readCPUPercent(); ok {
 		cpu = cpuPercentString(usage)
 	}
+	if cpu == "" {
+		cpu = "0.00"
+	}
+	a.lastCPU = cpu
 
 	if fullDue {
 		// Failed reads must not replace the persisted counter baseline with zero.
@@ -726,7 +748,7 @@ func (a *Agent) networkRates(now time.Time, current NetBytes, err error) (NetByt
 		return a.prevNet, 0, 0
 	}
 	var rxSpeed, txSpeed uint64
-	if !a.prevTime.IsZero() {
+	if !a.prevTime.IsZero() && current.Fingerprint == a.prevNet.Fingerprint {
 		if elapsed := now.Sub(a.prevTime).Seconds(); elapsed > 0 {
 			rxSpeed = uint64(float64(counterDelta(a.prevNet.RX, current.RX)) / elapsed)
 			txSpeed = uint64(float64(counterDelta(a.prevNet.TX, current.TX)) / elapsed)
@@ -792,11 +814,12 @@ func (a *Agent) appendSample(now time.Time, m Metrics) {
 	a.lastSample = now
 }
 
-func (a *Agent) refreshRealtimeBasicStats() {
+func (a *Agent) refreshRealtimeBasicStats(accountScope string) {
 	mem, ok := readMemoryStats()
 	if !ok {
 		return
 	}
+	mem = applyAccountScopeMemory(mem, accountScope)
 	a.basic.MemTotalMB = mem.MemTotalMB
 	a.basic.MemUsedMB = mem.MemUsedMB
 	a.basic.SwapTotalMB = mem.SwapTotalMB
@@ -831,6 +854,7 @@ func (a *Agent) buildMetrics(cfg Config, cpu string, netNow NetBytes, rxSpeed, t
 		DiskTotal:    uintString(b.DiskTotalMB),
 		DiskUsed:     uintString(b.DiskUsedMB),
 		Disk:         diskIO,
+		Scope:        firstNonEmpty(b.Scope, resourceScopeMach),
 		LoadAvg:      firstNonEmpty(b.LoadAvg, "0 0 0"),
 		BootTime:     strconv.FormatInt(b.BootTimeMS, 10),
 		NetRX:        uintString(netNow.RX),
@@ -1002,7 +1026,8 @@ func (a *Agent) shouldReportConfigState(configMD5 string, reportAt time.Time) bo
 
 func (a *Agent) logMetricsSummary(m Metrics) {
 	gpuSummary, _ := json.Marshal(m.GPUInfo)
-	a.log.debugf("metrics summary cpu=%s gpu_info=%s", m.CPU, string(gpuSummary))
+	a.log.debugf("metrics summary scope=%s cpu=%s ram=%s/%sMB disk=%s/%sMB gpu_info=%s",
+		m.scope(), m.CPU, m.RAMUsed, m.RAMTotal, m.DiskUsed, m.DiskTotal, string(gpuSummary))
 }
 
 func (a *Agent) postReportBody(cfg Config, body []byte, sampleCount int, fallback bool) (int, error) {
@@ -1314,7 +1339,7 @@ func (a *Agent) applyRemoteConfigWithOptions(body []byte, headers http.Header, a
 		if hasCorrection {
 			rx := values.Get("rx_correction")
 			tx := values.Get("tx_correction")
-			if err := applyTrafficCorrectionFromNetwork(a.paths.TrafficFile, cfg.Interface, rx, tx); err != nil {
+			if err := applyTrafficCorrectionFromNetwork(a.paths.TrafficFile, cfg.Interface, cfg.ResetDay, cfg.ResetTime, resolveResetLocation(cfg.Timezone), rx, tx); err != nil {
 				return err
 			}
 			_ = a.sendCorrectionConfirm(cfg, rx, tx)
@@ -1451,7 +1476,7 @@ func (a *Agent) applyRemoteConfigWithOptions(body []byte, headers http.Header, a
 	if hasCorrection {
 		rx := values.Get("rx_correction")
 		tx := values.Get("tx_correction")
-		if err := applyTrafficCorrectionFromNetwork(a.paths.TrafficFile, cfg.Interface, rx, tx); err != nil {
+		if err := applyTrafficCorrectionFromNetwork(a.paths.TrafficFile, cfg.Interface, cfg.ResetDay, cfg.ResetTime, resolveResetLocation(cfg.Timezone), rx, tx); err != nil {
 			return err
 		}
 		_ = a.sendCorrectionConfirm(cfg, rx, tx)

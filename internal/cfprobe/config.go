@@ -26,6 +26,7 @@ func defaultConfig() Config {
 		ConnectionMode:  connectionModeAuto,
 		PingMode:        pingModeTCP,
 		UA:              defaultUserAgent,
+		AccountScope:    accountScopeOff,
 		ConfigMD5:       "none",
 	}
 }
@@ -190,6 +191,9 @@ func readConfig(path string) (Config, error) {
 	}
 	cfg.PingSource, _ = normalizePingSource(values["PING_SOURCE"])
 	cfg.UA = normalizeUserAgentValue(values["UA"])
+	if scope, err := normalizeAccountScope(values["ACCOUNT_SCOPE"]); err == nil {
+		cfg.AccountScope = scope
+	}
 	cfg.AutoUpdate = values["AUTO_UPDATE"] == "1"
 	cfg.UpdateProxy = strings.TrimSpace(values["UPDATE_PROXY"])
 	cfg.ConfigMD5 = values["CONFIG_MD5"]
@@ -232,6 +236,7 @@ func writeConfig(path string, cfg Config) error {
 	writeKV("PING_BIND_INTERFACE", cfg.PingBindInterface)
 	writeKV("PING_SOURCE", cfg.PingSource)
 	writeKV("UA", cfg.UA)
+	writeKV("ACCOUNT_SCOPE", cfg.AccountScope)
 	if cfg.AutoUpdate {
 		writeKV("AUTO_UPDATE", "1")
 	} else {
@@ -363,4 +368,3 @@ func splitInterfaceSet(raw string) map[string]bool {
 	}
 	return out
 }
-
