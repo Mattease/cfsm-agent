@@ -343,3 +343,18 @@ func TestSelectAccountCPUWindow(t *testing.T) {
 		t.Fatalf("应取最接近 60s 的窗口，得到 %v, ok=%v", newer.At.Sub(older.At), ok)
 	}
 }
+
+func TestAccountScopeEnabledForkGuard(t *testing.T) {
+	for mode, want := range map[string]bool{
+		accountScopeOff:  false,
+		"":               false,
+		"machine":        false,
+		"garbage":        false,
+		accountScopeAuto: true,
+		accountScopeOn:   true,
+	} {
+		if got := accountScopeEnabled(mode); got != want {
+			t.Errorf("accountScopeEnabled(%q) = %v, want %v", mode, got, want)
+		}
+	}
+}

@@ -291,6 +291,10 @@ func accountLimitsSnapshot() accountLimits {
 // applyAccountScopeBasic 在账户视角下用 cgroup/quota 的值替换整机值。
 // 读不到的部分保持原值，并在 Scope 上标明本次上报的口径。
 func applyAccountScopeBasic(b BasicStats, mode string) BasicStats {
+	if !accountScopeEnabled(mode) {
+		b.Scope = resourceScopeMach
+		return b
+	}
 	limits := accountLimitsSnapshot()
 	if !accountScopeActive(mode, limits) {
 		b.Scope = resourceScopeMach
@@ -313,6 +317,9 @@ func applyAccountScopeBasic(b BasicStats, mode string) BasicStats {
 
 // applyAccountScopeMemory 只覆盖内存部分，供两次完整采集之间的实时刷新使用。
 func applyAccountScopeMemory(m MemoryStats, mode string) MemoryStats {
+	if !accountScopeEnabled(mode) {
+		return m
+	}
 	limits := accountLimitsSnapshot()
 	if !accountScopeActive(mode, limits) || !limits.hasMemory || limits.memLimitBytes == 0 {
 		return m
@@ -362,6 +369,10 @@ var accountCPUHistory []accountCPUSample
 // sampleAccountCPU 每个 tick 记录一次 cpuacct 用量（只读一个小文件）。
 // 必须独立于“是否上报”采样：tick 频率由上报间隔与重连决定，不固定。
 func sampleAccountCPU(now time.Time, mode string) {
+	if !accountScopeEnabled(mode) {
+		accountCPUHistory = nil
+		return
+	}
 	limits := accountLimitsSnapshot()
 	if !accountScopeActive(mode, limits) || !limits.hasCPUQuota || limits.cpuCores <= 0 {
 		accountCPUHistory = nil
@@ -391,6 +402,10 @@ func sampleAccountCPU(now time.Time, mode string) {
 // reportInterval 是上报节奏（窗口尽量贴近它），sampleInterval 是实际采样间隔
 // （tick 间隔），窗口上限至少要能容纳两个相邻采样点。
 func readAccountCPUPercent(mode string, reportInterval, sampleInterval time.Duration) (float64, bool, bool) {
+	if !accountScopeEnabled(mode) {
+		accountCPUHistory = nil
+		return 0, false, false
+	}
 	limits := accountLimitsSnapshot()
 	if !accountScopeActive(mode, limits) || !limits.hasCPUQuota || limits.cpuCores <= 0 {
 		accountCPUHistory = nil

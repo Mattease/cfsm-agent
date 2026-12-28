@@ -27,6 +27,14 @@ const (
 	cgroupV1UnlimitedBytes = uint64(1) << 60
 )
 
+// accountScopeEnabled reports whether account-scope probing may run at all.
+// Fork guard: upstream v1.1.6 probes (cgroup reads + `quota -s` exec) even in
+// the default off mode, checking the mode only after the snapshot. Off must
+// mean zero behaviour change, so every entry point returns before probing.
+func accountScopeEnabled(mode string) bool {
+	return mode == accountScopeAuto || mode == accountScopeOn
+}
+
 func normalizeAccountScope(raw string) (string, error) {
 	switch strings.ToLower(strings.TrimSpace(raw)) {
 	case "":
